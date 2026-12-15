@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>チャルメラ演奏器</title>
+<style>
+:root{color-scheme:dark;--bg:#10151b;--panel:#1b2530;--key:#293746;--accent:#e3b765}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at top,#263746,#10151b 65%);color:#f4f0e8;font-family:system-ui,-apple-system,sans-serif;min-height:100vh;padding:24px 14px}
+main{max-width:760px;margin:auto}
+header{text-align:center;margin:8px 0 22px}
+h1{font-size:clamp(28px,6vw,42px);letter-spacing:.12em;margin:0}
+.sub{color:#aebdca;font-size:12px;letter-spacing:.18em;margin-top:7px}
+.panel{background:#18222c;border:1px solid #344553;border-radius:20px;padding:18px;box-shadow:0 16px 45px #0005}
+.status{display:flex;justify-content:space-between;align-items:center;gap:10px;color:#b7c5d0;font-size:13px;margin-bottom:14px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#71808b;margin-right:7px}
+.dot.on{background:#8ed6a4;box-shadow:0 0 12px #8ed6a4}
+.keys{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+.key{border:1px solid #506273;border-bottom:5px solid #18232d;border-radius:13px;background:linear-gradient(#35495b,#253542);color:#fff;min-height:104px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;touch-action:none;user-select:none;-webkit-user-select:none;cursor:pointer;transition:transform .06s,background .06s}
+.key strong{font-size:30px;line-height:1}
+.key small{font-size:11px;color:#c2ced7}
+.key.active{transform:translateY(3px);border-bottom-width:2px;background:linear-gradient(#b68d4c,#80602f);color:#fff}
+.key.active small{color:#fff}
+.controls{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:20px}
+label{display:flex;justify-content:space-between;color:#cbd5dd;font-size:13px;margin-bottom:7px}
+input[type=range]{width:100%;accent-color:var(--accent)}
+.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px}
+button.action{background:#263746;color:#f3ead9;border:1px solid #526575;border-radius:10px;padding:10px 14px;font:inherit}
+.note{margin-top:16px;color:#aab8c3;font-size:12px;line-height:1.7}
+@media(max-width:480px){.keys{gap:7px}.key{min-height:88px}.key strong{font-size:25px}.controls{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+<header><h1>チャルメラ</h1><div class="sub">CHARUMERA · 10 KEY HORN</div></header>
+<section class="panel">
+ <div class="status"><span><i class="dot" id="dot"></i><span id="state">待機中 — キーを押して演奏</span></span><span id="pitchName">—</span></div>
+ <div class="keys" id="keys"></div>
+ <div class="controls">
+  <div><label for="volume">音量 <output id="volOut">65%</output></label><input id="volume" type="range" min="0" max="100" value="65"></div>
+  <div><label for="breath">息の強さ <output id="breathOut">70%</output></label><input id="breath" type="range" min="10" max="100" value="70"></div>
+  <div><label for="brightness">音の明るさ <output id="brightOut">65%</output></label><input id="brightness" type="range" min="0" max="100" value="65"></div>
+  <div><label for="detune">音程の揺れ <output id="detuneOut">18%</output></label><input id="detune" type="range" min="0" max="100" value="18"></div>
+ </div>
+ <div class="actions"><button class="action" id="stop">全音停止</button><button class="action" id="test">音のテスト</button></div>
+ <p class="note">PC：数字キー 1〜0 で演奏（0は一番高い音）。iPad・スマホ：画面のキーを押し続けると鳴り、離すと止まります。最初の操作で音声を有効化します。</p>
+</section>
+</main>
+<script>
+(() => {
+ const digits=['1','2','3','4','5','6','7','8','9','0'];
+ // 試作音階：低い音から全音階風に配置。実物のチャルメラの採譜値ではありません。
+ const freqs=[392.00,440.00,493.88,523.25,587.33,659.25,698.46,783.99,880.00,987.77];
+ const names=['G4','A4','B4','C5','D5','E5','F5','G5','A5','B5'];
+ const keysEl=document.getElementById('keys');
+ const active=new Map(); let ctx=null, master=null;
+ const $=id=>document.getElementById(id);
+ function ensureAudio(){
+  if(!ctx){ctx=new (window.AudioContext||window.webkitAudioContext)();master=ctx.createGain();master.gain.value=Number($('volume').value)/100*.22;master.connect(ctx.destination);}
+  if(ctx.state==='suspended')ctx.resume();
+ }
+ function settings(){return {breath:Number($('breath').value)/100,bright:Number($('brightness').value)/100,wobble:Number($('detune').value)/100};}
+ function start(i,token){
+  if(active.has(token))return; ensureAudio();
+  const now=ctx.currentTime, f=freqs[i], s=settings();
+  const out=ctx.createGain(); out.gain.setValueAtTime(.0001,now);
+  out.gain.linearRampToValueAtTime(.18*s.breath,now+.055);
+  const filter=ctx.createBiquadFilter();filter.type='lowpass';filter.frequency.value=900+ s.bright*5200;filter.Q.value=1.1;
+  const osc=[], gains=[];
+  // リード風の倍音を重ねた合成音
+  [1,2,3,4,5,6].forEach((h,n)=>{
+   const o=ctx.createOscillator(),g=ctx.createGain();
+   o.type='sawtooth';o.frequency.value=f*h;
+   g.gain.value=[.62,.25,.16,.10,.055,.025][n]*(.45+s.bright*.8);
+   o.connect(g);g.connect(filter);o.start(now);osc.push(o);gains.push(g);
+  });
+  // ごく小さな息成分
+  const noiseBuffer=ctx.createBuffer(1,ctx.sampleRate,ctx.sampleRate);
+  const data=noiseBuffer.getChannelData(0);
+  for(let n=0;n<data.length;n++)data[n]=(Math.random()*2-1);
+  const noise=ctx.createBufferSource();noise.buffer=noiseBuffer;noise.loop=true;
+  const ng=ctx.createGain();ng.gain.value=.006*s.breath;noise.connect(ng);ng.connect(filter);noise.start(now);
+  filter.connect(out);out.connect(master);
+  const lfo=ctx.createOscillator(),lg=ctx.createGain();lfo.frequency.value=5.1;lg.gain.value=s.wobble*5.5;lfo.connect(lg);
+  osc.forEach(o=>lg.connect(o.detune));lfo.start(now);
+  active.set(token,{out,osc,noise,lfo,filter});
+  $('dot').classList.add('on');$('state').textContent='演奏中';$('pitchName').textContent=names[i];
+  const el=document.querySelector(`[data-key="${digits[i]}"]`);if(el)el.classList.add('active');
+ }
+ function stop(token){
+  const a=active.get(token);if(!a)return;
+  const now=ctx.currentTime;a.out.gain.cancelScheduledValues(now);a.out.gain.setTargetAtTime(.0001,now,.035);
+  setTimeout(()=>{a.osc.forEach(o=>{try{o.stop()}catch(e){}});try{a.noise.stop();a.lfo.stop()}catch(e){}},180);
+  active.delete(token);
+  const i=digits.indexOf(token.replace(/^key:/,''));const el=document.querySelector(`[data-key="${token.replace(/^key:/,'')}"]`);if(el)el.classList.remove('active');
+  if(!active.size){$('dot').classList.remove('on');$('state').textContent='待機中 — キーを押して演奏';$('pitchName').textContent='—';}
+ }
+ digits.forEach((d,i)=>{
+  const b=document.createElement('button');b.className='key';b.type='button';b.dataset.key=d;b.innerHTML=`<strong>${d}</strong><small>${names[i]}</small>`;
+  const token='key:'+d;
+  b.addEventListener('pointerdown',e=>{e.preventDefault();b.setPointerCapture(e.pointerId);start(i,token)});
+  b.addEventListener('pointerup',()=>stop(token));b.addEventListener('pointercancel',()=>stop(token));b.addEventListener('lostpointercapture',()=>stop(token));
+  keysEl.appendChild(b);
+ });
+ const down=new Set();
+ window.addEventListener('keydown',e=>{
+  if(e.repeat||!digits.includes(e.key)||/INPUT|TEXTAREA/.test(document.activeElement.tagName))return;
+  e.preventDefault();down.add(e.key);start(digits.indexOf(e.key),'key:'+e.key);
+ });
+ window.addEventListener('keyup',e=>{if(down.has(e.key)){down.delete(e.key);stop('key:'+e.key)}});
+ window.addEventListener('blur',()=>{[...active.keys()].forEach(stop);down.clear()});
+ $('stop').onclick=()=>{[...active.keys()].forEach(stop);};
+ $('test').onclick=()=>{start(4,'test');setTimeout(()=>stop('test'),650)};
+ [['volume','volOut','%'],['breath','breathOut','%'],['brightness','brightOut','%'],['detune','detuneOut','%']].forEach(([id,out,suffix])=>{
+  $(id).addEventListener('input',()=>{$(out).textContent=$(id).value+suffix;if(id==='volume'&&master)master.gain.setTargetAtTime(Number($(id).value)/100*.22,ctx.currentTime,.02)});
+ });
+})();
+</script>
+</body>
+</html>
